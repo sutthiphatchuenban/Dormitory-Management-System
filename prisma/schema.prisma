@@ -1,0 +1,288 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider      = "prisma-client-js"
+  compilerBuild = "fast"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ========================================
+// SINGLE DORMITORY SYSTEM (1 หอพักเท่านั้น)
+// ========================================
+
+// User Management
+model User {
+  id          String    @id @default(uuid())
+  email       String    @unique
+  password    String    // hashed
+  firstName   String
+  lastName    String
+  phone       String?
+  role        UserRole  @default(TENANT)
+  avatar      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  
+  // Relations
+  tenant      Tenant?
+  staff       Staff?
+}
+
+enum UserRole {
+  ADMIN       // ผู้ดูแลระบบ (เจ้าของหอ)
+  STAFF       // พนักงาน
+  TENANT      // ผู้เช่า
+}
+
+// Dormitory Settings (Singleton - 1 record only)
+model DormitoryConfig {
+  id              String    @id @default(cuid())
+  name            String    @default("หอพักของฉัน")
+  address         String?
+  phone           String?
+  email           String?
+  logoUrl         String?
+  
+  // ค่าน้ำ/ไฟฟ้า
+  waterRate       Decimal   @default(18.00)   // บาทต่อหน่วย
+  electricRate    Decimal   @default(8.00)    // บาทต่อหน่วย
+  
+  // ธนาคารสำหรับโอนเงิน
+  bankName        String?
+  accountNumber   String?
+  accountName     String?
+  
+  updatedAt       DateTime  @updatedAt
+  updatedBy       String?   // User ID
+}
+
+// Room Management
+model Room {
+  id              String      @id @default(uuid())
+  roomNumber      String      @unique
+  floor           Int         @default(1)
+  type            RoomType    @default(STANDARD)
+  size            Float?      // ตร.ม.
+  basePrice       Decimal     // ราคาค่าเช่าพื้นฐาน
+  status          RoomStatus  @default(AVAILABLE)
+  amenities       String[]    // ["AC", "TV", "Fridge", "WiFi"]
+  description     String?
+  images          String[]
+  
+  // Relations
+  tenant          Tenant?
+  maintenanceReqs MaintenanceRequest[]
+  createdAt       DateTime    @default(now())
+}
+
+enum RoomType {
+  STANDARD
+  DELUXE
+  SUITE
+}
+
+enum RoomStatus {
+  AVAILABLE
+  OCCUPIED
+  MAINTENANCE
+  RESERVED
+}
+
+// Tenant & Contract
+model Tenant {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id])
+  idCardNumber    String?
+  idCardImage     String?
+  emergencyContact String?
+  emergencyPhone  String?
+  
+  // Relations
+  roomId          String?   @unique
+  room            Room?     @relation(fields: [roomId], references: [id])
+  contract        Contract?
+  invoices        Invoice[]
+  createdAt       DateTime  @default(now())
+}
+
+model Contract {
+  id              String          @id @default(uuid())
+  tenantId        String          @unique
+  tenant          Tenant          @relation(fields: [tenantId], references: [id])
+  startDate       DateTime
+  endDate         DateTime
+  depositAmount   Decimal
+  status          ContractStatus  @default(ACTIVE)
+  documentUrl     String?
+  createdAt       DateTime        @default(now())
+}
+
+enum ContractStatus {
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+// Billing System
+model Invoice {
+  id              String          @id @default(uuid())
+  invoiceNumber   String          @unique
+  month           Int
+  year            Int
+  
+  // ค่าเช่า
+  roomPrice       Decimal
+  
+  // ค่าน้ำ
+  waterPrevious   Float
+  waterCurrent    Float
+  waterUsage      Float
+  waterAmount     Decimal
+  
+  // ค่าไฟ
+  electricPrevious Float
+  electricCurrent  Float
+  electricUsage    Float
+  electricAmount   Decimal
+  
+  // อื่น ๆ
+  additionalFees  Decimal         @default(0)
+  discount        Decimal         @default(0)
+  totalAmount     Decimal
+  
+  // สถานะการชำระเงิน
+  status          InvoiceStatus   @default(PENDING)
+  paidAt          DateTime?
+  paidAmount      Decimal?
+  paymentMethod   PaymentMethod?
+  slipImageUrl    String?         // รูปสลิปการโอน
+  verifiedBy      String?         // Admin ที่ตรวจสอบ
+  verifiedAt      DateTime?       // เวลาที่ตรวจสอบ
+  notes           String?         // หมายเหตุการตรวจสอบ
+  
+  // Relations
+  tenantId        String
+  tenant          Tenant          @relation(fields: [tenantId], references: [id])
+  createdAt       DateTime        @default(now())
+  dueDate         DateTime
+}
+
+enum InvoiceStatus {
+  PENDING           // รอชำระ
+  PENDING_VERIFICATION  // รอตรวจสอบสลิป
+  PAID              // ชำระแล้ว (ตรวจสอบผ่าน)
+  REJECTED          // ปฏิเสธ (สลิปไม่ถูกต้อง)
+  OVERDUE           // ค้างชำระ
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER     // โอนผ่านธนาคาร + อัพโหลดสลิป
+}
+
+// Maintenance System
+model MaintenanceRequest {
+  id              String              @id @default(uuid())
+  title           String
+  description     String
+  category        MaintenanceCategory
+  priority        Priority            @default(MEDIUM)
+  status          MaintenanceStatus   @default(PENDING)
+  images          String[]
+  
+  // Relations
+  roomId          String
+  room            Room                @relation(fields: [roomId], references: [id])
+  requestedBy     String
+  assignedTo      String?
+  completedAt     DateTime?
+  cost            Decimal?
+  rating          Int?                // 1-5 stars
+  feedback        String?
+  createdAt       DateTime            @default(now())
+}
+
+enum MaintenanceCategory {
+  PLUMBING      // ประปา
+  ELECTRICAL    // ไฟฟ้า
+  APPLIANCE     // เครื่องใช้ไฟฟ้า
+  FURNITURE     // เฟอร์นิเจอร์
+  STRUCTURAL    // โครงสร้าง
+  CLEANING      // ทำความสะอาด
+  OTHER
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum MaintenanceStatus {
+  PENDING
+  APPROVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+// Staff Management (Simple - no dormitory relation)
+model Staff {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id])
+  position        String    @default("พนักงานทั่วไป")
+  department      String?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+}
+
+// Announcements (Simple - no dormitory relation)
+model Announcement {
+  id          String    @id @default(uuid())
+  title       String
+  content     String
+  category    AnnouncementCategory @default(GENERAL)
+  priority    Priority             @default(MEDIUM)
+  isPinned    Boolean              @default(false)
+  createdBy   String               // User ID
+  createdAt   DateTime             @default(now())
+  expiresAt   DateTime?
+}
+
+enum AnnouncementCategory {
+  GENERAL
+  MAINTENANCE
+  PAYMENT
+  EVENT
+  EMERGENCY
+}
+
+// Notifications System
+model Notification {
+  id          String    @id @default(uuid())
+  userId      String    // ผู้รับแจ้งเตือน
+  title       String
+  message     String
+  type        NotificationType
+  isRead      Boolean   @default(false)
+  link        String?   // Link to relevant page
+  createdAt   DateTime  @default(now())
+}
+
+enum NotificationType {
+  MAINTENANCE_NEW      // แจ้งเตือนคำขอซ่อมใหม่
+  MAINTENANCE_STATUS   // อัปเดตสถานะซ่อม
+  INVOICE_PENDING      // แจ้งเตือนบิลรอชำระ
+  INVOICE_OVERDUE      // แจ้งเตือนบิลค้างชำระ
+  INVOICE_PAID         // แจ้งเตือนรับชำระแล้ว
+  PAYMENT_RECEIVED     // แจ้งเตือนมีการชำระเงิน
+  CONTRACT_EXPIRING    // สัญญาใกล้หมดอายุ
+  ANNOUNCEMENT         // ประกาศใหม่
+}
